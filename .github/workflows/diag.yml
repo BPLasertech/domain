@@ -44,6 +44,6 @@ jobs:
           cd "$RUNNER_TEMP"; umask 077; printf '%s\n' "$CERT" > c.pem
           api="${JABALI_URL%/}/api/v1/python-apps"; id=01MAG6VR5Y3Z45SBM9BTM6M6Q7
           call() { printf 'Authorization: Bearer %s' "$JABALI_TOKEN" | curl -s --max-time 60 -H @- -H "Content-Type: application/json" "$@"; }
-          { call "$api/node-versions"; echo; } > out
-          echo "RESULT node version status $(call -X PUT -d '{"node_version":"22"}' -o r.json -w '%{http_code}' "$api/$id/node-version")"; cat r.json >> out
+          { call "$api/$id"; echo; } > out
+          echo "RESULT node version status $(call -X PUT -d '{"node_version":"26"}' -o r.json -w '%{http_code}' "$api/$id/node-version")"; cat r.json >> out
           openssl smime -encrypt -aes256 -binary -outform DER -in out c.pem | base64 -w0 | sed "s/^/BLOB /"; echo
