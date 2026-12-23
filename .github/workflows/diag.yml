@@ -1,0 +1,28 @@
+name: Diagnose SFTP login
+on:
+  push:
+    branches: [diag/sftp-login]
+permissions: {}
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: Production
+    steps:
+      - env:
+          SFTP_USER: ${{ secrets.SFTP_USER }}
+          SFTP_KEY: ${{ secrets.SFTP_KEY }}
+          JABALI_TOKEN: ${{ secrets.JABALI_TOKEN }}
+          JABALI_URL: ${{ secrets.JABALI_URL }}
+          SFTP_PATH: ${{ vars.SFTP_PATH }}
+        run: |
+          umask 077
+          printf '%s\n' "$SFTP_KEY" > "$RUNNER_TEMP/key"
+          echo "key fingerprint: $(ssh-keygen -y -P '' -f "$RUNNER_TEMP/key" 2>/dev/null | ssh-keygen -lf - | cut -d' ' -f2 || true)"
+          [[ "$SFTP_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] && echo "username format: ok" || echo "username format: unusual (capitals, spaces, @ or dots)"
+          code=$(printf 'Authorization: Bearer %s' "$JABALI_TOKEN" | curl -s --max-time 30 -o "$RUNNER_TEMP/r" -w '%{http_code}' -H @- "${JABALI_URL%/}/api/v1/python-apps") || true
+          echo "app list status: $code"
+          echo "apps visible: $(jq '.data | length' "$RUNNER_TEMP/r" 2>/dev/null)"
+          root=$(jq -r --arg d "/$SFTP_PATH" '[.data[] | select(.app_root | endswith($d))][0].app_root // ""' "$RUNNER_TEMP/r" 2>/dev/null) || true
+          [ -n "$root" ] && echo "app folder match: yes" || echo "app folder match: no"
+          [ "$root" = "/home/$SFTP_USER/$SFTP_PATH" ] && echo "username owns app folder: yes" || echo "username owns app folder: no"
