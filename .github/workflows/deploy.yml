@@ -1,0 +1,92 @@
+name: Check and deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+
+  deploy:
+    needs: site
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: Production
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Both steps are skipped until the SFTP_PATH variable exists.
+      - name: Upload source over SFTP
+        if: vars.SFTP_PATH != ''
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USER: ${{ secrets.SFTP_USER }}
+          SFTP_KEY: ${{ secrets.SFTP_KEY }}
+          SFTP_KNOWN_HOSTS: ${{ secrets.SFTP_KNOWN_HOSTS }}
+          SFTP_PATH: ${{ vars.SFTP_PATH }}
+        run: |
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$SFTP_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$SFTP_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          # package files go last: Jabali starts a build as soon as they change.
+          # shortcut: deleted files stay on the server, switch to a mirroring tool if pages get removed often.
+          {
+            printf 'cd "%s"\n' "${SFTP_PATH:?is not set}"
+            printf 'put -r %s\n' app components lib next.config.ts tsconfig.json package-lock.json package.json
+          } > "$ssh_dir/batch"
+          sftp -b "$ssh_dir/batch" -i "$ssh_dir/key" \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=20 \
+            "$SFTP_USER@$SFTP_HOST"
+
+      - name: Rebuild and restart the app in Jabali
+        if: vars.SFTP_PATH != ''
+        env:
+          JABALI_TOKEN: ${{ secrets.JABALI_TOKEN }}
+          JABALI_URL: ${{ vars.JABALI_URL }}
+          SFTP_PATH: ${{ vars.SFTP_PATH }}
+        run: |
+          api="${JABALI_URL%/}/api/v1/python-apps" # also covers Node.js apps
+          auth() { printf 'Authorization: Bearer %s' "$JABALI_TOKEN"; }
+          dir="${SFTP_PATH#/}"
+          id=$(auth | curl -fsS --max-time 30 -H @- "$api" |
+            jq -er --arg dir "/${dir%/}" '[.data[] | select(.app_root | endswith($dir))] | if length == 1 then .[0].id else empty end') ||
+            { echo "::error::No single Jabali app uses the directory $SFTP_PATH, or the token lacks read:apps"; exit 1; }
+          # 409 means a build is still running, so wait and ask again.
+          for _ in $(seq 40); do
+            status=$(auth | curl -sS --max-time 30 -o response -w '%{http_code}' \
+              -H @- -H 'Content-Type: application/json' -d '{"action":"rebuild"}' \
+              "$api/$id/control")
+            [ "$status" = 409 ] && grep -q build_running response || break
+            sleep 15
+          done
+          cat response
+          [ "$status" = 200 ]
