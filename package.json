@@ -8,8 +8,6 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "postbuild": "node -e \"fs.cpSync('.next/static','.next/standalone/.next/static',{recursive:true})\"",
-    "start": "node .next/standalone/server.js",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "node --test"

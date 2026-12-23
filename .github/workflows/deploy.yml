@@ -29,20 +29,11 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
-      # The server only runs this. With no dependencies and no build script it has nothing to install or build.
-      # The app's node_modules stays in site/, because npm on the server removes undeclared top-level packages.
-      - name: Assemble the release
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        run: |
-          mkdir release
-          cp -r .next/standalone release/site
-          printf '%s\n' '{"private":true,"scripts":{"start":"HOSTNAME=127.0.0.1 node site/server.js"}}' > release/package.json
       - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          name: release
-          path: release
-          include-hidden-files: true # .next is hidden
+          name: out
+          path: out
           if-no-files-found: error
           retention-days: 1
 
@@ -55,38 +46,15 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: release
-          path: release
+          name: out
+          path: out
 
-      # These steps are skipped until the SFTP_PATH variable exists.
-      - name: Find the app in Jabali
-        id: app
-        if: vars.SFTP_PATH != ''
-        env:
-          JABALI_TOKEN: ${{ secrets.JABALI_TOKEN }}
-          JABALI_URL: ${{ secrets.JABALI_URL }}
-          SFTP_PATH: ${{ vars.SFTP_PATH }}
-        run: |
-          api="${JABALI_URL%/}/api/v1/python-apps" # also covers Node.js apps
-          auth() { printf 'Authorization: Bearer %s' "$JABALI_TOKEN"; }
-          dir="${SFTP_PATH#/}"
-          app=$(auth | curl -fs --max-time 30 -H @- "$api" |
-            jq -er --arg dir "/${dir%/}" '[.data[] | select(.app_root | endswith($dir))] | if length == 1 then .[0] | "\(.id) \(.app_root)" else empty end' 2>/dev/null) ||
-            { echo "::error::No single Jabali app uses the directory $SFTP_PATH, or the token lacks read:apps, or Jabali cannot be reached"; exit 1; }
-          # The account that owns the app is the SFTP user: app_root is /home/<user>/...
-          root=${app#* }
-          user=${root#/home/}
-          user=${user%%/*}
-          [[ $root == /home/*/* && $user =~ ^[a-z_][a-z0-9_-]*$ ]] ||
-            { echo "::error::The Jabali app directory is not under /home/<user>/ with a valid username"; exit 1; }
-          echo "::add-mask::$user"
-          printf 'id=%s\nuser=%s\n' "${app%% *}" "$user" >> "$GITHUB_OUTPUT"
-
+      # Skipped until the SFTP_PATH variable exists.
       - name: Upload the build over SFTP
         if: vars.SFTP_PATH != ''
         env:
           SFTP_HOST: ${{ secrets.SFTP_HOST }}
-          SFTP_USER: ${{ steps.app.outputs.user }}
+          SFTP_USER: ${{ secrets.SFTP_USER }}
           SFTP_KEY: ${{ secrets.SFTP_KEY }}
           SFTP_KNOWN_HOSTS: ${{ secrets.SFTP_KNOWN_HOSTS }}
           SFTP_PATH: ${{ vars.SFTP_PATH }}
@@ -96,35 +64,22 @@ jobs:
           trap 'rm -rf "$ssh_dir"' EXIT
           printf '%s\n' "$SFTP_KEY" > "$ssh_dir/key"
           printf '%s\n' "$SFTP_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
-          # The package files change last: Jabali starts a build as soon as it sees that.
-          # A lockfile left by an earlier deploy makes the server run npm ci. The dash ignores a missing file.
-          # shortcut: old files pile up on the server, switch to a mirroring tool if disk space gets tight.
+          # Assets go first and the start page last, so no page points at a file that is not there yet.
+          # shortcut: nothing is deleted on the server, switch to a mirroring tool if old files become a problem.
           {
             printf 'cd "%s"\n' "${SFTP_PATH:?is not set}"
-            printf '%s\n' 'lcd release' 'put -r site' '-rm package-lock.json' 'put package.json'
+            printf 'lcd out\nput -r "_next"\n'
+            (
+              cd out
+              for name in *; do
+                [ "$name" = _next ] || [ "$name" = index.html ] && continue
+                name=${name//\\/\\\\}
+                printf 'put -r "%s"\n' "${name//\"/\\\"}"
+              done
+            )
+            printf 'put "index.html"\n'
           } > "$ssh_dir/batch"
           sftp -b "$ssh_dir/batch" -i "$ssh_dir/key" \
             -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=20 \
             "$SFTP_USER@$SFTP_HOST"
-
-      - name: Rebuild and restart the app in Jabali
-        if: vars.SFTP_PATH != ''
-        env:
-          JABALI_TOKEN: ${{ secrets.JABALI_TOKEN }}
-          JABALI_URL: ${{ secrets.JABALI_URL }}
-          APP_ID: ${{ steps.app.outputs.id }}
-        run: |
-          api="${JABALI_URL%/}/api/v1/python-apps" # also covers Node.js apps
-          auth() { printf 'Authorization: Bearer %s' "$JABALI_TOKEN"; }
-          id=$APP_ID
-          # 409 means a build is still running, so wait and ask again. Same if curl got no answer (000).
-          for _ in $(seq 40); do
-            status=$(auth | curl -s --max-time 30 -o response -w '%{http_code}' \
-              -H @- -H 'Content-Type: application/json' -d '{"action":"rebuild"}' \
-              "$api/$id/control") || status=000
-            [ "$status" = 000 ] || { [ "$status" = 409 ] && grep -qs build_running response; } || break
-            sleep 15
-          done
-          echo "Jabali answered $status"
-          [ "$status" = 200 ] || { echo "::error::Rebuild failed with status $status"; exit 1; }

@@ -80,7 +80,7 @@ export const content: Record<Lang, Content> = {
           },
           {
             heading: "Spracheinstellung",
-            lines: ["Ihr Browser übermittelt beim Aufruf seine bevorzugten Sprachen. Unser Server nutzt diese Angabe auf der Startseite nur, um Sie zur deutschen oder englischen Fassung zu leiten. Die Website speichert sie nicht."],
+            lines: ["Auf der Startseite liest ein Skript in Ihrem Browser Ihre bevorzugten Sprachen aus, um Sie zur deutschen oder englischen Fassung zu leiten. Der Server wertet diese Angabe nicht aus, und es wird nichts gespeichert."],
           },
           {
             heading: "Kontakt per E-Mail oder Telefon",
@@ -153,7 +153,7 @@ export const content: Record<Lang, Content> = {
           },
           {
             heading: "Language setting",
-            lines: ["When you visit, your browser sends its preferred languages. On the start page, our server uses this only to take you to the German or English version. The website does not store it."],
+            lines: ["On the start page, a script in your browser reads your preferred languages to take you to the German or English version. The server does not evaluate them, and nothing is stored."],
           },
           {
             heading: "Contact by email or phone",
