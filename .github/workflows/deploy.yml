@@ -41,12 +41,35 @@ jobs:
         with:
           persist-credentials: false
 
-      # Both steps are skipped until the SFTP_PATH variable exists.
+      # These steps are skipped until the SFTP_PATH variable exists.
+      - name: Find the app in Jabali
+        id: app
+        if: vars.SFTP_PATH != ''
+        env:
+          JABALI_TOKEN: ${{ secrets.JABALI_TOKEN }}
+          JABALI_URL: ${{ secrets.JABALI_URL }}
+          SFTP_PATH: ${{ vars.SFTP_PATH }}
+        run: |
+          api="${JABALI_URL%/}/api/v1/python-apps" # also covers Node.js apps
+          auth() { printf 'Authorization: Bearer %s' "$JABALI_TOKEN"; }
+          dir="${SFTP_PATH#/}"
+          app=$(auth | curl -fs --max-time 30 -H @- "$api" |
+            jq -er --arg dir "/${dir%/}" '[.data[] | select(.app_root | endswith($dir))] | if length == 1 then .[0] | "\(.id) \(.app_root)" else empty end' 2>/dev/null) ||
+            { echo "::error::No single Jabali app uses the directory $SFTP_PATH, or the token lacks read:apps, or Jabali cannot be reached"; exit 1; }
+          # The account that owns the app is the SFTP user: app_root is /home/<user>/...
+          root=${app#* }
+          user=${root#/home/}
+          user=${user%%/*}
+          [[ $root == /home/*/* && $user =~ ^[a-z_][a-z0-9_-]*$ ]] ||
+            { echo "::error::The Jabali app directory is not under /home/<user>/ with a valid username"; exit 1; }
+          echo "::add-mask::$user"
+          printf 'id=%s\nuser=%s\n' "${app%% *}" "$user" >> "$GITHUB_OUTPUT"
+
       - name: Upload source over SFTP
         if: vars.SFTP_PATH != ''
         env:
           SFTP_HOST: ${{ secrets.SFTP_HOST }}
-          SFTP_USER: ${{ secrets.SFTP_USER }}
+          SFTP_USER: ${{ steps.app.outputs.user }}
           SFTP_KEY: ${{ secrets.SFTP_KEY }}
           SFTP_KNOWN_HOSTS: ${{ secrets.SFTP_KNOWN_HOSTS }}
           SFTP_PATH: ${{ vars.SFTP_PATH }}
@@ -72,14 +95,11 @@ jobs:
         env:
           JABALI_TOKEN: ${{ secrets.JABALI_TOKEN }}
           JABALI_URL: ${{ secrets.JABALI_URL }}
-          SFTP_PATH: ${{ vars.SFTP_PATH }}
+          APP_ID: ${{ steps.app.outputs.id }}
         run: |
           api="${JABALI_URL%/}/api/v1/python-apps" # also covers Node.js apps
           auth() { printf 'Authorization: Bearer %s' "$JABALI_TOKEN"; }
-          dir="${SFTP_PATH#/}"
-          id=$(auth | curl -fs --max-time 30 -H @- "$api" |
-            jq -er --arg dir "/${dir%/}" '[.data[] | select(.app_root | endswith($dir))] | if length == 1 then .[0].id else empty end' 2>/dev/null) ||
-            { echo "::error::No single Jabali app uses the directory $SFTP_PATH, or the token lacks read:apps, or Jabali cannot be reached"; exit 1; }
+          id=$APP_ID
           # 409 means a build is still running, so wait and ask again. Same if curl got no answer (000).
           for _ in $(seq 40); do
             status=$(auth | curl -s --max-time 30 -o response -w '%{http_code}' \
