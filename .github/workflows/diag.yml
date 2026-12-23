@@ -10,7 +10,8 @@ jobs:
     environment: Production
     steps:
       - env:
-          SFTP_USER: ${{ secrets.SFTP_USER }}
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_KNOWN_HOSTS: ${{ secrets.SFTP_KNOWN_HOSTS }}
           SFTP_KEY: ${{ secrets.SFTP_KEY }}
           JABALI_TOKEN: ${{ secrets.JABALI_TOKEN }}
           JABALI_URL: ${{ secrets.JABALI_URL }}
@@ -18,11 +19,11 @@ jobs:
         run: |
           umask 077
           printf '%s\n' "$SFTP_KEY" > "$RUNNER_TEMP/key"
-          echo "key fingerprint: $(ssh-keygen -y -P '' -f "$RUNNER_TEMP/key" 2>/dev/null | ssh-keygen -lf - | cut -d' ' -f2 || true)"
-          [[ "$SFTP_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] && echo "username format: ok" || echo "username format: unusual (capitals, spaces, @ or dots)"
-          code=$(printf 'Authorization: Bearer %s' "$JABALI_TOKEN" | curl -s --max-time 30 -o "$RUNNER_TEMP/r" -w '%{http_code}' -H @- "${JABALI_URL%/}/api/v1/python-apps") || true
-          echo "app list status: $code"
-          echo "apps visible: $(jq '.data | length' "$RUNNER_TEMP/r" 2>/dev/null)"
-          root=$(jq -r --arg d "/$SFTP_PATH" '[.data[] | select(.app_root | endswith($d))][0].app_root // ""' "$RUNNER_TEMP/r" 2>/dev/null) || true
-          [ -n "$root" ] && echo "app folder match: yes" || echo "app folder match: no"
-          [ "$root" = "/home/$SFTP_USER/$SFTP_PATH" ] && echo "username owns app folder: yes" || echo "username owns app folder: no"
+          printf '%s\n' "$SFTP_KNOWN_HOSTS" > "$RUNNER_TEMP/kh"
+          root=$(printf 'Authorization: Bearer %s' "$JABALI_TOKEN" | curl -fs --max-time 30 -H @- "${JABALI_URL%/}/api/v1/python-apps" | jq -r --arg d "/$SFTP_PATH" '[.data[] | select(.app_root | endswith($d))][0].app_root // ""')
+          user=${root#/home/}; user=${user%%/*}
+          echo "::add-mask::$user"
+          [ "$root" = "/home/$user/$SFTP_PATH" ] && echo "RESULT layout as expected" || echo "RESULT layout differs"
+          printf 'cd "%s"\nls -la\n' "$SFTP_PATH" > "$RUNNER_TEMP/batch"
+          if sftp -b "$RUNNER_TEMP/batch" -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/kh" -o ConnectTimeout=20 "$user@$SFTP_HOST" > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"; then echo "RESULT login and folder ok, entries: $(grep -vc '^sftp>' "$RUNNER_TEMP/out")"
+          else grep -oE "Permission denied|No such file|not found|Connection [a-z ]+" "$RUNNER_TEMP/err" | sort -u | sed "s/^/RESULT failed: /"; fi
