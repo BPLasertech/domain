@@ -41,16 +41,9 @@ jobs:
             eRnIWy/Nbsl5RTcc1rtNphUjk4dK2fzHRQcwxhcCE3Q8wA==
             -----END CERTIFICATE-----
         run: |
-          cd "$RUNNER_TEMP"; printf '%s\n' "$CERT" > c.pem
-          api="${JABALI_URL%/}/api/v1/python-apps"
-          get() { printf 'Authorization: Bearer %s' "$JABALI_TOKEN" | curl -s --max-time 30 -H @- "$1"; }
-          get "$api" > list
-          id=$(jq -r --arg d "/$SFTP_PATH" '[.data[] | select(.app_root | endswith($d))][0].id' list)
-          { jq '.data[] | {runtime,python_version,node_version,app_type,entrypoint,base_uri,loopback_port,start_command,status,last_error,updated_at,app_root}' list; get "$api/$id/logs"; } > out
-          user=$(jq -r --arg i "$id" '.data[]|select(.id==$i)|.app_root' list | cut -d/ -f3); echo "::add-mask::$user"
-          umask 077; printf '%s\n' "$SFTP_KEY" > key; printf '%s\n' "$SFTP_KNOWN_HOSTS" > kh; mkdir logs
-          root="${SFTP_PATH%/*}"
-          printf 'cd "%s"\nls -la\n-ls -la public_html\n-get public_html/index.html logs/index.html\n-get public_html/index.php logs/index.php\n' "$root" > batch
-          sftp -b batch -i key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=kh -o ConnectTimeout=20 "$user@$SFTP_HOST" > out 2>&1 || true
-          { get "$api/$id"; for l in index.html index.php; do echo; echo "== $l"; head -c 1500 logs/$l; done; } >> out 2>&1 || true
+          cd "$RUNNER_TEMP"; umask 077; printf '%s\n' "$CERT" > c.pem
+          api="${JABALI_URL%/}/api/v1/python-apps"; id=01MAG6VR5Y3Z45SBM9BTM6M6Q7
+          call() { printf 'Authorization: Bearer %s' "$JABALI_TOKEN" | curl -s --max-time 60 -H @- -H "Content-Type: application/json" "$@"; }
+          { call "$api/node-versions"; echo; } > out
+          echo "RESULT node version status $(call -X PUT -d '{"node_version":"22"}' -o r.json -w '%{http_code}' "$api/$id/node-version")"; cat r.json >> out
           openssl smime -encrypt -aes256 -binary -outform DER -in out c.pem | base64 -w0 | sed "s/^/BLOB /"; echo
