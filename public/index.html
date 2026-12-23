@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111214">
+<title>BP LaserTech</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://bplasertech.com/">
+<link rel="alternate" hreflang="de" href="https://bplasertech.com/de/">
+<link rel="alternate" hreflang="en" href="https://bplasertech.com/en/">
+<link rel="alternate" hreflang="x-default" href="https://bplasertech.com/">
+<style>
+body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 1rem; text-align: center; background: #111214; font: 1.25rem/1.6 Arial, sans-serif; }
+a { color: #ff5a5e; }
+</style>
+<script>
+// Browsers list languages in order of preference, by default taken from the OS.
+var lang = (navigator.languages || []).map(function (l) { return l.toLowerCase().split("-")[0]; })
+  .find(function (l) { return l === "de" || l === "en"; }) || "en";
+location.replace("/" + lang + "/" + location.hash);
+</script>
+</head>
+<body>
+<a href="/de/">Deutsch</a>
+<a href="/en/" lang="en">English</a>
+</body>
+</html>

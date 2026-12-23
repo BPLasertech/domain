@@ -1,32 +1,32 @@
-// Starts the built site the way the server does, so run `npm run build` first.
+// Serves the exported site the way nginx does, so run `npm run build` first.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createServer } from "node:net";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname, join } from "node:path";
 import { after, before, test } from "node:test";
+import { runInNewContext } from "node:vm";
 
-const ROOT = join(import.meta.dirname, "..");
-let base, server;
+const OUT = join(import.meta.dirname, "..", "out");
+const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
+
+const server = createServer(async (req, res) => {
+  let file = join(OUT, decodeURIComponent(new URL(req.url, "http://x").pathname));
+  if (req.url.split("?")[0].endsWith("/")) file = join(file, "index.html");
+  let status = 200;
+  const body = await readFile(file).catch(() => {
+    status = 404;
+    file = join(OUT, "404.html");
+    return readFile(file).catch(() => "");
+  });
+  res.writeHead(status, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" }).end(body);
+});
+let base;
 
 before(async () => {
-  const probe = createServer();
-  await new Promise((done) => probe.listen(0, "127.0.0.1", done));
-  const { port } = probe.address();
-  await new Promise((done) => probe.close(done));
-
-  server = spawn(process.execPath, [join(ROOT, ".next/standalone/server.js")], {
-    env: { ...process.env, PORT: String(port), HOSTNAME: "127.0.0.1" },
-    stdio: ["ignore", "ignore", "inherit"],
-  });
-  base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 100; i++) {
-    if (server.exitCode !== null) break;
-    if (await fetch(`${base}/de/`).catch(() => null)) return;
-    await new Promise((done) => setTimeout(done, 100));
-  }
-  throw new Error("server did not start listening on PORT");
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  base = `http://127.0.0.1:${server.address().port}`;
 });
-after(() => server?.kill());
+after(() => server.close());
 
 const LANGS = ["de", "en"];
 const PAGES = LANGS.flatMap((l) => [`/${l}/`, `/${l}/impressum/`, `/${l}/datenschutz/`]);
@@ -116,20 +116,29 @@ for (const lang of LANGS) {
 }
 
 test("/ sends visitors to their browser language", async () => {
-  const visit = async (language) => {
-    const res = await fetch(`${base}/`, { redirect: "manual", headers: { "accept-language": language } });
-    assert.equal(res.status, 307);
-    assert.equal(res.headers.get("vary")?.toLowerCase().includes("accept-language"), true);
-    return res.headers.get("location");
+  const scripts = [...(await read("/")).matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.equal(scripts.length, 1);
+  const visit = (languages, hash = "") => {
+    let target;
+    runInNewContext(scripts[0][1], { navigator: { languages }, location: { hash, replace: (url) => { target = url; } } });
+    return target;
   };
-  assert.equal(await visit("de-DE,de;q=0.9,en;q=0.8"), "/de/");
-  assert.equal(await visit("de-AT"), "/de/");
-  assert.equal(await visit("en-GB,en;q=0.9,de;q=0.8"), "/en/");
-  assert.equal(await visit("EN-us"), "/en/");
-  assert.equal(await visit("fr-FR,fr;q=0.9,de;q=0.8"), "/de/", "first supported language wins");
-  assert.equal(await visit("fr-FR"), "/en/", "unsupported languages get English");
-  assert.equal(await visit("den"), "/en/", "prefix must be the whole language code");
-  assert.equal(await visit("*"), "/en/");
+  assert.equal(visit(["de-DE", "en"]), "/de/");
+  assert.equal(visit(["de-AT"]), "/de/");
+  assert.equal(visit(["en-GB", "de"]), "/en/");
+  assert.equal(visit(["EN-us"]), "/en/");
+  assert.equal(visit(["fr-FR", "de"]), "/de/", "first supported language wins");
+  assert.equal(visit(["fr-FR"]), "/en/", "unsupported languages get English");
+  assert.equal(visit(["den"]), "/en/", "prefix must be the whole language code");
+  assert.equal(visit([]), "/en/");
+  assert.equal(visit(undefined), "/en/");
+  assert.equal(visit(["de"], "#kontakt"), "/de/#kontakt");
+});
+
+test("/ links to both languages without JavaScript", async () => {
+  const html = await read("/");
+  assert.match(html, /<a[^>]* href="\/de\/"/);
+  assert.match(html, /<a[^>]* href="\/en\/"/);
 });
 
 for (const path of ["/missing/", "/fr/", "/de/missing/"]) {
