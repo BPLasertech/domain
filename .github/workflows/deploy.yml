@@ -77,16 +77,16 @@ jobs:
           api="${JABALI_URL%/}/api/v1/python-apps" # also covers Node.js apps
           auth() { printf 'Authorization: Bearer %s' "$JABALI_TOKEN"; }
           dir="${SFTP_PATH#/}"
-          id=$(auth | curl -fsS --max-time 30 -H @- "$api" |
-            jq -er --arg dir "/${dir%/}" '[.data[] | select(.app_root | endswith($dir))] | if length == 1 then .[0].id else empty end') ||
-            { echo "::error::No single Jabali app uses the directory $SFTP_PATH, or the token lacks read:apps"; exit 1; }
-          # 409 means a build is still running, so wait and ask again.
+          id=$(auth | curl -fs --max-time 30 -H @- "$api" |
+            jq -er --arg dir "/${dir%/}" '[.data[] | select(.app_root | endswith($dir))] | if length == 1 then .[0].id else empty end' 2>/dev/null) ||
+            { echo "::error::No single Jabali app uses the directory $SFTP_PATH, or the token lacks read:apps, or Jabali cannot be reached"; exit 1; }
+          # 409 means a build is still running, so wait and ask again. Same if curl got no answer (000).
           for _ in $(seq 40); do
-            status=$(auth | curl -sS --max-time 30 -o response -w '%{http_code}' \
+            status=$(auth | curl -s --max-time 30 -o response -w '%{http_code}' \
               -H @- -H 'Content-Type: application/json' -d '{"action":"rebuild"}' \
-              "$api/$id/control")
-            [ "$status" = 409 ] && grep -q build_running response || break
+              "$api/$id/control") || status=000
+            [ "$status" = 000 ] || { [ "$status" = 409 ] && grep -qs build_running response; } || break
             sleep 15
           done
-          cat response
-          [ "$status" = 200 ]
+          echo "Jabali answered $status"
+          [ "$status" = 200 ] || { echo "::error::Rebuild failed with status $status"; exit 1; }
