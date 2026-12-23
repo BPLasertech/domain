@@ -1,7 +1,6 @@
-// Starts the built site the way Jabali does, so run `npm run build` first.
+// Starts the built site the way the server does, so run `npm run build` first.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -15,11 +14,8 @@ before(async () => {
   const { port } = probe.address();
   await new Promise((done) => probe.close(done));
 
-  const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  const [, ...args] = scripts.start.split(" ");
-  server = spawn(process.execPath, [join(ROOT, "node_modules/next/dist/bin/next"), ...args], {
-    cwd: ROOT,
-    env: { ...process.env, NODE_ENV: "production", PORT: String(port), HOST: "127.0.0.1" },
+  server = spawn(process.execPath, [join(ROOT, ".next/standalone/server.js")], {
+    env: { ...process.env, PORT: String(port), HOSTNAME: "127.0.0.1" },
     stdio: ["ignore", "ignore", "inherit"],
   });
   base = `http://127.0.0.1:${port}`;
