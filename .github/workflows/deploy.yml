@@ -71,7 +71,7 @@ jobs:
         if: vars.SFTP_PATH != ''
         env:
           JABALI_TOKEN: ${{ secrets.JABALI_TOKEN }}
-          JABALI_URL: ${{ vars.JABALI_URL }}
+          JABALI_URL: ${{ secrets.JABALI_URL }}
           SFTP_PATH: ${{ vars.SFTP_PATH }}
         run: |
           api="${JABALI_URL%/}/api/v1/python-apps" # also covers Node.js apps

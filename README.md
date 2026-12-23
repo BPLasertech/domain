@@ -23,7 +23,7 @@ Create these in GitHub under Settings > Environments > Production:
 | `SFTP_KEY` | Secret | Private key made only for this purpose, without a passphrase. Add its public half in Jabali under SSH Keys |
 | `SFTP_KNOWN_HOSTS` | Secret | Output of `ssh-keyscan -t ed25519 <host>`, compared with the server's real fingerprint |
 | `JABALI_TOKEN` | Secret | Jabali API token with only the `read:apps` and `write:apps` scopes |
-| `JABALI_URL` | Variable | Panel address, for example `https://panel.example.com:8443` |
+| `JABALI_URL` | Secret | Panel address, for example `https://panel.example.com:8443` |
 | `SFTP_PATH` | Variable | The app directory entered in Jabali, for example `domains/bplasertech.com/app` |
 
 A green run means Jabali accepted the rebuild. The build itself finishes a little later, and its result is shown in Jabali.
