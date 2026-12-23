@@ -22,7 +22,7 @@ export default async function Layout({ children, params }: Props) {
   const { nav, skip, legal } = content[lang];
 
   return (
-    <html lang={lang} className={archivo.variable}>
+    <html lang={lang} className={archivo.variable} data-scroll-behavior="smooth">
       <body>
         <a className="skip" href="#main">{skip}</a>
         <header className="site-header">

@@ -92,6 +92,18 @@ for (const page of PAGES) {
   });
 }
 
+for (const page of PAGES) {
+  test(`${page} tells Next.js that scrolling is smooth`, async () => {
+    assert.match(await read(page), /<html[^>]* data-scroll-behavior="smooth"/);
+  });
+
+  test(`${page} has no endless animation`, async () => {
+    const sheets = attrs(await read(page), "href").map((u) => u.split("?")[0]).filter((u) => u.endsWith(".css"));
+    assert.ok(sheets.length > 0);
+    for (const css of sheets) assert.doesNotMatch(await read(css), /\binfinite\b/);
+  });
+}
+
 for (const lang of LANGS) {
   test(`/${lang}/ shows working contact links`, async () => {
     const links = attrs(await read(`/${lang}/`), "href");
