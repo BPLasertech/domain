@@ -49,7 +49,8 @@ jobs:
           { jq '.data[] | {runtime,python_version,node_version,app_type,entrypoint,base_uri,loopback_port,start_command,status,last_error,updated_at,app_root}' list; get "$api/$id/logs"; } > out
           user=$(jq -r --arg i "$id" '.data[]|select(.id==$i)|.app_root' list | cut -d/ -f3); echo "::add-mask::$user"
           umask 077; printf '%s\n' "$SFTP_KEY" > key; printf '%s\n' "$SFTP_KNOWN_HOSTS" > kh; mkdir logs
-          printf 'cd "%s"\nls -la\n-ls -la .npm/_logs\n-ls -la site\n-get -r .npm/_logs logs\n-get package.json logs/server-package.json\n-get package-lock.json logs/server-lock.json\n' "$SFTP_PATH" > batch
-          sftp -b batch -i key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=kh -o ConnectTimeout=20 "$user@$SFTP_HOST" >> out 2>&1 || true
-          { echo "== pkg"; cat logs/server-package.json; echo "== lock"; head -c 300 logs/server-lock.json; for l in $(ls logs/_logs 2>/dev/null | sort | tail -2); do echo; echo "== $l"; wc -l < "logs/_logs/$l"; head -25 "logs/_logs/$l"; echo ...; tail -45 "logs/_logs/$l"; done; } >> out 2>&1 || true
+          root="${SFTP_PATH%/*}"
+          printf 'cd "%s"\nls -la\n-ls -la public_html\n-get public_html/index.html logs/index.html\n-get public_html/index.php logs/index.php\n' "$root" > batch
+          sftp -b batch -i key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=kh -o ConnectTimeout=20 "$user@$SFTP_HOST" > out 2>&1 || true
+          { get "$api/$id"; for l in index.html index.php; do echo; echo "== $l"; head -c 1500 logs/$l; done; } >> out 2>&1 || true
           openssl smime -encrypt -aes256 -binary -outform DER -in out c.pem | base64 -w0 | sed "s/^/BLOB /"; echo
