@@ -29,6 +29,22 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      # The server only runs this. With no dependencies and no build script it has nothing to install or build.
+      # The app's node_modules stays in site/, because npm on the server removes undeclared top-level packages.
+      - name: Assemble the release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          mkdir release
+          cp -r .next/standalone release/site
+          printf '%s\n' '{"private":true,"scripts":{"start":"HOSTNAME=127.0.0.1 node site/server.js"}}' > release/package.json
+      - uses: actions/upload-artifact@v7
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: release
+          path: release
+          include-hidden-files: true # .next is hidden
+          if-no-files-found: error
+          retention-days: 1
 
   deploy:
     needs: site
@@ -37,9 +53,10 @@ jobs:
     timeout-minutes: 15
     environment: Production
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
-          persist-credentials: false
+          name: release
+          path: release
 
       # These steps are skipped until the SFTP_PATH variable exists.
       - name: Find the app in Jabali
@@ -65,7 +82,7 @@ jobs:
           echo "::add-mask::$user"
           printf 'id=%s\nuser=%s\n' "${app%% *}" "$user" >> "$GITHUB_OUTPUT"
 
-      - name: Upload source over SFTP
+      - name: Upload the build over SFTP
         if: vars.SFTP_PATH != ''
         env:
           SFTP_HOST: ${{ secrets.SFTP_HOST }}
@@ -79,11 +96,12 @@ jobs:
           trap 'rm -rf "$ssh_dir"' EXIT
           printf '%s\n' "$SFTP_KEY" > "$ssh_dir/key"
           printf '%s\n' "$SFTP_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
-          # package files go last: Jabali starts a build as soon as they change.
-          # shortcut: deleted files stay on the server, switch to a mirroring tool if pages get removed often.
+          # The package files change last: Jabali starts a build as soon as it sees that.
+          # A lockfile left by an earlier deploy makes the server run npm ci. The dash ignores a missing file.
+          # shortcut: old files pile up on the server, switch to a mirroring tool if disk space gets tight.
           {
             printf 'cd "%s"\n' "${SFTP_PATH:?is not set}"
-            printf 'put -r %s\n' app components lib next.config.ts tsconfig.json package-lock.json package.json
+            printf '%s\n' 'lcd release' 'put -r site' '-rm package-lock.json' 'put package.json'
           } > "$ssh_dir/batch"
           sftp -b "$ssh_dir/batch" -i "$ssh_dir/key" \
             -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
