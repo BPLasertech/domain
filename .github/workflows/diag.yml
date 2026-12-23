@@ -13,6 +13,9 @@ jobs:
           JABALI_TOKEN: ${{ secrets.JABALI_TOKEN }}
           JABALI_URL: ${{ secrets.JABALI_URL }}
           SFTP_PATH: ${{ vars.SFTP_PATH }}
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_KEY: ${{ secrets.SFTP_KEY }}
+          SFTP_KNOWN_HOSTS: ${{ secrets.SFTP_KNOWN_HOSTS }}
           CERT: |
             -----BEGIN CERTIFICATE-----
             MIID3jCCAkagAwIBAgIURDARgIsm84yg5fNjo47Cbq/0daQwDQYJKoZIhvcNAQEL
@@ -44,4 +47,9 @@ jobs:
           get "$api" > list
           id=$(jq -r --arg d "/$SFTP_PATH" '[.data[] | select(.app_root | endswith($d))][0].id' list)
           { jq '.data[] | {runtime,python_version,node_version,app_type,entrypoint,base_uri,loopback_port,start_command,status,last_error,updated_at,app_root}' list; get "$api/$id/logs"; } > out
+          user=$(jq -r --arg i "$id" '.data[]|select(.id==$i)|.app_root' list | cut -d/ -f3); echo "::add-mask::$user"
+          umask 077; printf '%s\n' "$SFTP_KEY" > key; printf '%s\n' "$SFTP_KNOWN_HOSTS" > kh; mkdir logs
+          printf 'cd "%s"\nls -la\n-ls -la .npm/_logs\n-ls -la site\n-get -r .npm/_logs logs\n-get package.json logs/server-package.json\n-get package-lock.json logs/server-lock.json\n' "$SFTP_PATH" > batch
+          sftp -b batch -i key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=kh -o ConnectTimeout=20 "$user@$SFTP_HOST" >> out 2>&1 || true
+          { echo "== pkg"; cat logs/server-package.json; echo "== lock"; head -c 300 logs/server-lock.json; for l in $(ls logs/_logs 2>/dev/null | sort | tail -2); do echo; echo "== $l"; wc -l < "logs/_logs/$l"; head -25 "logs/_logs/$l"; echo ...; tail -45 "logs/_logs/$l"; done; } >> out 2>&1 || true
           openssl smime -encrypt -aes256 -binary -outform DER -in out c.pem | base64 -w0 | sed "s/^/BLOB /"; echo
