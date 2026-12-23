@@ -14,13 +14,12 @@ All text and company details are in `lib/content.ts`.
 
 The site runs as a Node.js app in Jabali (type `npm run <script>`, script `start`). Every push to `main` is checked by `.github/workflows/deploy.yml`, then the source is uploaded over SFTP and Jabali is asked to rebuild and restart the app. Deployment is skipped until `SFTP_PATH` is set.
 
-Create these in GitHub under Settings > Environments > Production:
+Create these in GitHub under Settings > Environments > Production (the SFTP username is read from the Jabali app):
 
 | Name | Type | Value |
 |---|---|---|
 | `SFTP_HOST` | Secret | Server hostname |
-| `SFTP_USER` | Secret | Jabali username |
-| `SFTP_KEY` | Secret | Private key made only for this purpose, without a passphrase. Add its public half in Jabali under SSH Keys |
+| `SFTP_KEY` | Secret | Private key made only for this purpose, without a passphrase. Add its public half in Jabali under SSH Keys of the account that owns the app |
 | `SFTP_KNOWN_HOSTS` | Secret | Output of `ssh-keyscan -t ed25519 <host>`, compared with the server's real fingerprint |
 | `JABALI_TOKEN` | Secret | Jabali API token with only the `read:apps` and `write:apps` scopes |
 | `JABALI_URL` | Secret | Panel address, for example `https://panel.example.com:8443` |
